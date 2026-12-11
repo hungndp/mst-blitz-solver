@@ -48,6 +48,9 @@ class _ScannerContext:
 
 
 _scan = _make_scanner(_ScannerContext()) if _make_scanner else None
+_DENSE_FACTOR = 4  # dense when m * factor exceeds n squared
+_TINY_WEIGHT_CAP = 4096  # counting-sort ceiling for small weights
+_COUNTING_MIN_EDGES = 5000  # below this, plain sorting is cheaper
 _SEPARATORS = bytes.maketrans(b" \n", b",,")
 
 
@@ -172,13 +175,23 @@ def solve(data):
     us = nums[2::3]
     vs = nums[3::3]
     ws = nums[4::3]
-    if m * 4 > n * n:
+    return _dispatch_by_shape(n, m, data, us, vs, ws)
+
+
+def _dispatch_by_shape(n, m, data, us, vs, ws):
+    """Pick Prim, counting Kruskal, or sorted Kruskal by graph shape."""
+    if m * _DENSE_FACTOR > n * n:
         return _prim_matrix(n, us, vs, ws)
-    if m > 5000 and len(data) < 16 * m:
+    if m > _COUNTING_MIN_EDGES and len(data) < 16 * m:
         wmax = max(ws)
-        if wmax <= 4096:
+        if wmax <= _TINY_WEIGHT_CAP:
             return _kruskal_counting(n, us, vs, ws, wmax)
     return _kruskal_sorted(n, us, vs, ws)
+
+
+def _answer_text(data):
+    """Render the exact answer as one newline-terminated line."""
+    return str(solve(data)) + "\n"
 
 
 def main():
@@ -191,7 +204,7 @@ def main():
         with open("/input/" + name, "rb") as fh:
             data = fh.read()
         out_name = name[:-3] + ".out" if name.endswith(".in") else name + ".out"
-        answer = str(solve(data)) + "\n"
+        answer = _answer_text(data)
         try:
             with open("/output/" + out_name, "w") as fh:
                 fh.write(answer)
@@ -200,7 +213,7 @@ def main():
             with open("/output/" + out_name, "w") as fh:
                 fh.write(answer)
     else:
-        sys.stdout.write(str(solve(sys.stdin.buffer.read())) + "\n")
+        sys.stdout.write(_answer_text(sys.stdin.buffer.read()))
 
 
 if __name__ == "__main__":
