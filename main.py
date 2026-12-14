@@ -15,9 +15,12 @@ Strategy, by graph shape:
     C-level map(min, ...) over one matrix row.
   * Graphs whose weights are all tiny (detected cheaply from the
     file size, confirmed with max()) use counting sort by weight.
-  * Everything else uses Kruskal: edges as (w, u, v) tuples sorted
-    by weight only, union-find by rank with path halving, stopping
-    as soon as the tree is complete.
+  * Everything else uses Kruskal over edges packed into single ints
+    (w << 32 | u << 16 | v; the brief caps n at 50,000, so each
+    endpoint fits in 16 bits): sorting plain ints beats sorting
+    (w, u, v) tuples, then union-find by rank with path halving,
+    stopping as soon as the tree is complete.  The counting-sort
+    buckets likewise hold packed (u << 16 | v) ints.
 
 Weights and the total are exact Python ints throughout, so totals
 past 2^63 are written in full.  Loops never join the tree (their
@@ -27,7 +30,6 @@ and a graph that never completes a spanning tree answers -1.
 
 import os
 import sys
-from operator import itemgetter
 
 try:
     from _json import make_scanner as _make_scanner
@@ -66,15 +68,18 @@ def _parse_ints(data):
 
 
 def _kruskal_sorted(n, us, vs, ws):
-    edges = list(zip(ws, us, vs))
-    edges.sort(key=itemgetter(0))
+    # Packed edges: one int per edge, weight in the high bits, so a
+    # plain int sort orders by weight (ties by endpoints, harmless).
+    edges = [(w << 32) | (u << 16) | v for w, u, v in zip(ws, us, vs)]
+    edges.sort()
     parent = list(range(n))
     rank = bytearray(n)
     total = 0
     taken = 0
     need = n - 1
-    for w, u, v in edges:
-        ru = u
+    for e in edges:
+        ru = (e >> 16) & 65535
+        v = e & 65535
         while parent[ru] != ru:
             parent[ru] = parent[parent[ru]]
             ru = parent[ru]
@@ -88,7 +93,7 @@ def _kruskal_sorted(n, us, vs, ws):
             parent[rv] = ru
             if rank[ru] == rank[rv]:
                 rank[ru] += 1
-            total += w
+            total += e >> 32
             taken += 1
             if taken == need:
                 break
@@ -98,15 +103,16 @@ def _kruskal_sorted(n, us, vs, ws):
 def _kruskal_counting(n, us, vs, ws, wmax):
     buckets = [[] for _ in range(wmax + 1)]
     for w, u, v in zip(ws, us, vs):
-        buckets[w].append((u, v))
+        buckets[w].append((u << 16) | v)
     parent = list(range(n))
     rank = bytearray(n)
     total = 0
     taken = 0
     need = n - 1
     for w, bucket in enumerate(buckets):
-        for u, v in bucket:
-            ru = u
+        for e in bucket:
+            ru = e >> 16
+            v = e & 65535
             while parent[ru] != ru:
                 parent[ru] = parent[parent[ru]]
                 ru = parent[ru]
